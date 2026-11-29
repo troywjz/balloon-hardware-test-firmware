@@ -27,6 +27,17 @@ mission stop
 - `mission start antenna`：确认两端天线已经安装，初始化 E28 并进入正式任务模式。
 - `mission stop`：停止执行器、锁定输出、复位 E28，并同步关闭任务日志。
 
+## 电池电压
+
+电池输入 `VBAT` 经 20 kΩ / 10 kΩ 分压后接入 PC5（`ADC1_IN15`）；固件按
+`VBAT ≈ ADC 引脚电压 × 3` 换算。只接 USB 时，读到接近 0 mV 属于正常现象。
+
+- `adc`：立即读一次，输出 `raw`、`pin_mv`、`vbat_mv` 和 `hal`。
+- `adc stream` / `adc stop`：开启或停止电压输出，约每秒一条，末尾为 `vbat_mv=<毫伏>`。
+  测试泵时可先开启，再观察运行期间的电压变化；短于采样间隔的压降可能被跳过。
+- `imu stream`、`mag stream` 的每条采样行末尾也会带上 `vbat_mv`；`vbat_mv=na`
+  表示本次 ADC 读取失败。上电默认关闭所有 USB 采样流。
+
 ## 一个命令完成全部状态测试
 
 发送：

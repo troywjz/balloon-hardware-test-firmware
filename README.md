@@ -6,7 +6,7 @@
 
 ## 当前版本
 
-- 飞控硬件：`V1.0.5`；飞控固件：`V1.0.5.11`。
+- 飞控硬件：`V1.0.5`；飞控固件源码：`V1.0.5.11`。
 - 地面站硬件：`V1.1.0`；地面站固件：`V1.1.0.10`。
 - MCU（Microcontroller Unit，微控制器）：STM32F405RGT6。
 - 串口：USB CDC（Communications Device Class，通信设备类），115200、8-N-1、CRLF。
@@ -50,7 +50,7 @@ SPI1 默认切换为 ICM-45686 官方驱动采用的 Mode3，同时保留 Mode0 
 
 ## 可直接烧录的文件
 
-飞控：
+仓库附带的飞控镜像（V1.0.5.10）；按下节编译当前源码将生成 V1.0.5.11 镜像：
 
 ```text
 FCFM/build/Debug/FCFM_BOARD_TEST_V1.0.5.11.hex
@@ -92,6 +92,7 @@ cmake --build --preset Debug --clean-first
 | `status` | 显示系统模式、电源、IMU、TF 卡、日志、射频和执行器状态 |
 | `test` | 依次检测 USB、ADC、输入、射频无发射探测、IMU、I²C、GNSS 和 TF 卡读写 |
 | `adc` | 读取电池电压采样的 ADC（Analog-to-Digital Converter，模数转换器）原始值和估算电压 |
+| `adc stream` / `adc stop` | 约每秒输出一次电池电压（`vbat_mv`），或停止输出；默认关闭 |
 | `inputs` | 读取 IMU 中断、射频 BUSY/DIO1、电机故障和 TF 卡检测输入 |
 | `imu` | 比较 ICM-45686 的连续整帧/分段 SPI（Serial Peripheral Interface，串行外设接口）读取事务 |
 | `imu cs` | 检查 CS 高低电平并保持低电平 5 秒，便于用万用表测量 |
