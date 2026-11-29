@@ -49,6 +49,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/Src/flight_board_test.c
+    App/Src/environment_display.c
     App/Src/icm45686.c
     App/Src/mmc5983ma.c
     App/Src/tca9548a.c
