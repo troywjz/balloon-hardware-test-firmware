@@ -1,7 +1,7 @@
 # FCFM 飞控检测与任务固件
 
 - 飞控硬件版本：`V1.0.5`
-- 飞控固件版本：`V1.0.5.10`
+- 飞控固件版本：`V1.0.5.11`
 - MCU：STM32F405RGT6
 
 固件继续保留 ADC、IMU、I²C/TCA9548、GNSS、SDIO、两个阀、两个泵、两个
@@ -26,6 +26,17 @@ mission stop
 - `test`：执行全部非执行器状态测试，并包含 E28 非发射探测。
 - `mission start antenna`：确认两端天线已经安装，初始化 E28 并进入正式任务模式。
 - `mission stop`：停止执行器、锁定输出、复位 E28，并同步关闭任务日志。
+
+## 电池电压
+
+电池输入 `VBAT` 经 20 kΩ / 10 kΩ 分压后接入 PC5（`ADC1_IN15`）；固件按
+`VBAT ≈ ADC 引脚电压 × 3` 换算。只接 USB 时，读到接近 0 mV 属于正常现象。
+
+- `adc`：立即读一次，输出 `raw`、`pin_mv`、`vbat_mv` 和 `hal`。
+- `adc stream` / `adc stop`：开启或停止电压输出，约每秒一条，末尾为 `vbat_mv=<毫伏>`。
+  测试泵时可先开启，再观察运行期间的电压变化；短于采样间隔的压降可能被跳过。
+- `imu stream`、`mag stream` 的每条采样行末尾也会带上 `vbat_mv`；`vbat_mv=na`
+  表示本次 ADC 读取失败。上电默认关闭所有 USB 采样流。
 
 ## 一个命令完成全部状态测试
 
@@ -144,7 +155,7 @@ PA4 使用推挽输出，MCU 内部不启用上拉；外部 R55 继续提供 CS 
 
 以下测试只在 `maintenance` 模式进行，建议先只连接 USB，断开执行器和电池侧负载：
 
-1. 发送 `version`，确认固件为 `V1.0.5.10`；上电启动输出会先显示一次 `boot_init`，
+1. 发送 `version`，确认固件为 `V1.0.5.11`；上电启动输出会先显示一次 `boot_init`，
    也可发送 `imu stop` 停止连续诊断。
 2. 万用表置直流电压档，黑表笔接 GND，分别测 C12 两端中非 GND 端和 C13 两端中非
    GND 端；两路都应约为 3.3 V。不要直接给 LGA 焊盘加力。
@@ -367,7 +378,7 @@ cmake --build --preset Debug --clean-first
 烧录文件：
 
 ```text
-build/Debug/FCFM_BOARD_TEST_V1.0.5.10.hex
+build/Debug/FCFM_BOARD_TEST_V1.0.5.11.hex
 ```
 
 如果使用 CubeMX 重新生成代码，必须确认 PB12 `SPI2_CS_RADIO` 初始输出为低，且

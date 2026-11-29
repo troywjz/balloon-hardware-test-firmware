@@ -10,7 +10,7 @@
 
 /* Firmware version reported by the version command. */
 /* 版本命令输出的固件版本。 */
-#define FC_FIRMWARE_VERSION       "V1.0.5.10"
+#define FC_FIRMWARE_VERSION       "V1.0.5.11"
 
 /* Minimum allowed duration of one actuator action, in milliseconds. */
 /* 单次执行器动作允许的最短时长，单位为毫秒。 */

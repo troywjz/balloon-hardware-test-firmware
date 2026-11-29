@@ -29,6 +29,8 @@
 #define ADC_FULL_SCALE              4095UL
 #define ADC_REFERENCE_MV            3300UL
 #define ADC_VBAT_DIVIDER_MULTIPLIER 3UL
+#define ADC_STREAM_PERIOD_MS        1000U
+#define VBAT_TEXT_SIZE              11U
 #define COMMAND_BUFFER_SIZE         128U
 #define USB_RX_QUEUE_SIZE           256U
 #define RADIO_TX_ARM_TIMEOUT_MS     60000U
@@ -221,6 +223,10 @@ static volatile uint16_t usb_rx_head;
 static volatile uint16_t usb_rx_tail;
 static uint8_t usb_rx_queue[USB_RX_QUEUE_SIZE];
 static char usb_tx_buffer[384];
+extern USBD_HandleTypeDef hUsbDeviceFS;
+static uint8_t adc_stream_tx_buffer[64];
+static bool adc_stream_enabled;
+static uint32_t adc_stream_next_tick;
 static Icm45686 imu;
 static Tca9548a i2c_mux;
 static Mmc5983ma mag_onboard;
@@ -2064,6 +2070,61 @@ static HAL_StatusTypeDef FlightBoardTest_ReadAdc(uint32_t *raw, uint32_t *pin_mv
   return result;
 }
 
+static void FlightBoardTest_ReadVbatText(char text[VBAT_TEXT_SIZE])
+{
+  uint32_t raw;
+  uint32_t pin_mv;
+
+  if (FlightBoardTest_ReadAdc(&raw, &pin_mv) == HAL_OK)
+  {
+    (void)snprintf(text, VBAT_TEXT_SIZE, "%lu",
+                   (unsigned long)(pin_mv * ADC_VBAT_DIVIDER_MULTIPLIER));
+  }
+  else
+  {
+    memcpy(text, "na", sizeof("na"));
+  }
+}
+
+static void FlightBoardTest_ServiceAdcStream(void)
+{
+  char vbat[VBAT_TEXT_SIZE];
+  char line[sizeof(adc_stream_tx_buffer)];
+  uint32_t now = HAL_GetTick();
+  uint32_t interrupt_mask;
+  int length;
+
+  if (!adc_stream_enabled || ((int32_t)(now - adc_stream_next_tick) < 0))
+  {
+    return;
+  }
+  adc_stream_next_tick = now + ADC_STREAM_PERIOD_MS;
+  if (hUsbDeviceFS.dev_state != USBD_STATE_CONFIGURED)
+  {
+    return;
+  }
+
+  FlightBoardTest_ReadVbatText(vbat);
+  length = snprintf(line, sizeof(line), "FC adc stream tick=%lu vbat_mv=%s\r\n",
+                    (unsigned long)now, vbat);
+  if (length <= 0 || (size_t)length >= sizeof(line))
+  {
+    return;
+  }
+
+  /* Keep the CDC buffer intact until USB finishes, and never wait on the host. */
+  interrupt_mask = __get_PRIMASK();
+  __disable_irq();
+  USBD_CDC_HandleTypeDef *cdc = hUsbDeviceFS.pClassData;
+  if ((hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED) &&
+      (cdc != NULL) && (cdc->TxState == 0U))
+  {
+    memcpy(adc_stream_tx_buffer, line, (size_t)length);
+    (void)CDC_Transmit_FS(adc_stream_tx_buffer, (uint16_t)length);
+  }
+  __set_PRIMASK(interrupt_mask);
+}
+
 static HAL_StatusTypeDef FlightBoardTest_ReadImuWhoAmI(uint8_t *who_am_i)
 {
   return Icm45686_ReadWhoAmI(&imu, who_am_i);
@@ -2480,11 +2541,13 @@ static void FlightBoardTest_ServiceImuStream(void)
     imu_stream_has_previous = true;
   }
   ++imu_stream_sequence;
+  char vbat[VBAT_TEXT_SIZE];
+  FlightBoardTest_ReadVbatText(vbat);
   FlightBoardTest_Send(
       "FC imu stream seq=%lu tick=%lu model_hint=%s id72=0x%02X "
       "id75_legacy=0x%02X "
       "raw=%02X%02X/%02X%02X/%02X%02X/%02X%02X/%02X%02X/%02X%02X "
-      "ax=%d ay=%d az=%d gx=%d gy=%d gz=%d changed=%u hal=%u result=%s\r\n",
+      "ax=%d ay=%d az=%d gx=%d gy=%d gz=%d changed=%u hal=%u result=%s vbat_mv=%s\r\n",
       (unsigned long)imu_stream_sequence,
       (unsigned long)now,
       FlightBoardTest_ImuModelHint(imu_stream_id_45686,
@@ -2511,7 +2574,8 @@ static void FlightBoardTest_ServiceImuStream(void)
       (int)sample.gyro[2],
       (unsigned int)changed_bytes,
       (unsigned int)result,
-      result == HAL_OK ? "TRANSFER_OK" : "READ_FAIL");
+      result == HAL_OK ? "TRANSFER_OK" : "READ_FAIL",
+      vbat);
 }
 
 static HAL_StatusTypeDef FlightBoardTest_ReadMagSample(
@@ -2599,11 +2663,12 @@ static void FlightBoardTest_SendMagStreamSample(
     uint32_t sequence,
     const Mmc5983ma *device,
     const Mmc5983maSample *sample,
-    const char *location)
+    const char *location,
+    const char *vbat)
 {
   FlightBoardTest_Send(
       "FC mag stream seq=%lu location=%s channel=%u initialized=%u "
-      "valid=%u raw=%ld/%ld/%ld mg=%d/%d/%d\r\n",
+      "valid=%u raw=%ld/%ld/%ld mg=%d/%d/%d vbat_mv=%s\r\n",
       (unsigned long)sequence,
       location,
       device != NULL ? (unsigned int)device->mux_channel : 0U,
@@ -2614,7 +2679,8 @@ static void FlightBoardTest_SendMagStreamSample(
       sample != NULL ? (long)sample->raw[2] : 0L,
       sample != NULL ? (int)sample->milli_gauss[0] : 0,
       sample != NULL ? (int)sample->milli_gauss[1] : 0,
-      sample != NULL ? (int)sample->milli_gauss[2] : 0);
+      sample != NULL ? (int)sample->milli_gauss[2] : 0,
+      vbat);
 }
 
 static void FlightBoardTest_StartMagStream(uint8_t target)
@@ -2649,6 +2715,7 @@ static void FlightBoardTest_StopMagStream(void)
 static void FlightBoardTest_ServiceMagStream(void)
 {
   uint32_t now;
+  char vbat[VBAT_TEXT_SIZE];
 
   if (!mag_stream_enabled)
   {
@@ -2661,20 +2728,23 @@ static void FlightBoardTest_ServiceMagStream(void)
   }
   mag_stream_next_tick = now + MAG_STREAM_PERIOD_MS;
   ++mag_stream_sequence;
+  FlightBoardTest_ReadVbatText(vbat);
 
   if ((mag_stream_target & MAG_STREAM_TARGET_ONBOARD) != 0U)
   {
     FlightBoardTest_SendMagStreamSample(mag_stream_sequence,
                                         &mag_onboard,
                                         &latest_mag_onboard_sample,
-                                        "onboard");
+                                        "onboard",
+                                        vbat);
   }
   if ((mag_stream_target & MAG_STREAM_TARGET_EXTERNAL) != 0U)
   {
     FlightBoardTest_SendMagStreamSample(mag_stream_sequence,
                                         &mag_external,
                                         &latest_mag_external_sample,
-                                        "external");
+                                        "external",
+                                        vbat);
   }
 }
 
@@ -5414,6 +5484,7 @@ static void FlightBoardTest_HandleCommand(char *command)
   {
     FlightBoardTest_Send(
         "FC commands: version | status | test | mission start antenna | mission stop\r\n");
+    FlightBoardTest_Send("FC power: adc | adc stream | adc stop\r\n");
     FlightBoardTest_Send(
         "FC actuator: actuator arm | actuator status | actuator stop | actuator disarm\r\n");
     FlightBoardTest_Send(
@@ -5490,10 +5561,22 @@ static void FlightBoardTest_HandleCommand(char *command)
   {
     FlightBoardTest_StopMission();
   }
+  else if (strcmp(command, "adc stream") == 0)
+  {
+    adc_stream_enabled = true;
+    adc_stream_next_tick = HAL_GetTick();
+    FlightBoardTest_Send("FC adc stream active=1 period_ms=%u\r\n",
+                         (unsigned int)ADC_STREAM_PERIOD_MS);
+  }
+  else if (strcmp(command, "adc stop") == 0)
+  {
+    adc_stream_enabled = false;
+    FlightBoardTest_Send("FC adc stream active=0\r\n");
+  }
   else if (active_action.type != BOARD_ACTION_NONE)
   {
     FlightBoardTest_Send(
-        "FC command rejected reason=action_active allowed=status,outputs,stop\r\n");
+        "FC command rejected reason=action_active allowed=status,outputs,stop,adc_stream,adc_stop\r\n");
   }
   else if (strcmp(command, "adc") == 0)
   {
@@ -6022,6 +6105,10 @@ void FlightBoardTest_Run(void)
       FlightBoardTest_ServiceMissionLogging();
     }
     FlightBoardTest_ProcessUsbCommands();
+    if (radio.mode != E28_SX1281_MODE_TX)
+    {
+      FlightBoardTest_ServiceAdcStream();
+    }
     osDelay(5U);
   }
 }
